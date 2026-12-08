@@ -71,43 +71,21 @@ export function TransactionsClient({ user }: { user: AuthenticatedUser }) {
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [csvText, setCsvText] = useState("");
 
-  const loadCategories = useCallback(async () => {
-    const res = await fetch("/api/categories");
-    if (res.ok) {
-      const json = await res.json();
-      setCategories(json.categories || []);
-    }
-  }, []);
-
-  const loadTransactions = useCallback(async () => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams({
-        page: String(page),
-        pageSize: "15",
-        sortBy,
-        sortOrder,
-      });
-      if (search.trim()) params.set("search", search.trim());
-      if (categoryId !== "all") params.set("categoryId", categoryId);
-      if (type !== "all") params.set("type", type);
-      if (startDate) params.set("startDate", startDate);
-      if (endDate) params.set("endDate", endDate);
-      if (minAmount) params.set("minAmount", minAmount);
-      if (maxAmount) params.set("maxAmount", maxAmount);
-
-      const res = await fetch(`/api/transactions?${params.toString()}`);
-      if (res.ok) {
-        const json = await res.json();
-        setItems(json.transactions || []);
-        setTotalPages(json.pagination?.totalPages || 1);
-        setTotalCount(json.pagination?.total || 0);
-      }
-    } catch {
-      toast.error("Failed loading transactions");
-    } finally {
-      setLoading(false);
-    }
+  const buildTxParams = useCallback(() => {
+    const params = new URLSearchParams({
+      page: String(page),
+      pageSize: "15",
+      sortBy,
+      sortOrder,
+    });
+    if (search.trim()) params.set("search", search.trim());
+    if (categoryId !== "all") params.set("categoryId", categoryId);
+    if (type !== "all") params.set("type", type);
+    if (startDate) params.set("startDate", startDate);
+    if (endDate) params.set("endDate", endDate);
+    if (minAmount) params.set("minAmount", minAmount);
+    if (maxAmount) params.set("maxAmount", maxAmount);
+    return params.toString();
   }, [
     page,
     sortBy,
@@ -121,13 +99,62 @@ export function TransactionsClient({ user }: { user: AuthenticatedUser }) {
     maxAmount,
   ]);
 
-  useEffect(() => {
-    loadCategories();
-  }, [loadCategories]);
+  const loadCategories = useCallback(async () => {
+    const res = await fetch("/api/categories");
+    if (res.ok) {
+      const json = await res.json();
+      setCategories(json.categories || []);
+    }
+  }, []);
+
+  const loadTransactions = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(`/api/transactions?${buildTxParams()}`);
+      if (res.ok) {
+        const json = await res.json();
+        setItems(json.transactions || []);
+        setTotalPages(json.pagination?.totalPages || 1);
+        setTotalCount(json.pagination?.total || 0);
+      }
+    } catch {
+      toast.error("Failed loading transactions");
+    } finally {
+      setLoading(false);
+    }
+  }, [buildTxParams]);
 
   useEffect(() => {
-    loadTransactions();
-  }, [loadTransactions]);
+    let active = true;
+    fetch("/api/categories")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (active && json) setCategories(json.categories || []);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`/api/transactions?${buildTxParams()}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (!active || !json) return;
+        setItems(json.transactions || []);
+        setTotalPages(json.pagination?.totalPages || 1);
+        setTotalCount(json.pagination?.total || 0);
+      })
+      .catch(() => toast.error("Failed loading transactions"))
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [buildTxParams]);
 
   async function confirmDelete() {
     if (!deleteTarget) return;

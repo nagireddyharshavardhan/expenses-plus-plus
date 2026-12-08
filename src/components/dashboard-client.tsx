@@ -161,9 +161,33 @@ export function DashboardClient({ user }: { user: AuthenticatedUser }) {
   }, []);
 
   useEffect(() => {
-    loadDashboard();
-    loadInsights();
-  }, [loadDashboard, loadInsights]);
+    let active = true;
+    fetch("/api/dashboard")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (active && json) setData(json);
+      })
+      .catch(() => toast.error("Failed to load dashboard metrics"))
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    fetch("/api/ai/insights")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (active && json?.insight) {
+          setInsight({
+            summary: json.insight.summary,
+            tips: Array.isArray(json.insight.tips) ? json.insight.tips : [],
+          });
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function refreshWeeklyInsight() {
     setRefreshingInsight(true);

@@ -34,31 +34,47 @@ export function BudgetsClient({ user }: { user: AuthenticatedUser }) {
   const [limitAmount, setLimitAmount] = useState("");
   const [saving, setSaving] = useState(false);
 
+  const fetchBudgets = useCallback(async () => {
+    const [bRes, cRes] = await Promise.all([
+      fetch(`/api/budgets?month=${month}`),
+      fetch("/api/categories"),
+    ]);
+    const bJson = bRes.ok ? await bRes.json() : { budgets: [] };
+    const cJson = cRes.ok ? await cRes.json() : { categories: [] };
+    return {
+      budgets: bJson.budgets || [],
+      categories: (cJson.categories || []).filter(
+        (c: CategoryOption) => c.type === "expense"
+      ),
+    };
+  }, [month]);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [bRes, cRes] = await Promise.all([
-        fetch(`/api/budgets?month=${month}`),
-        fetch("/api/categories"),
-      ]);
-      if (bRes.ok) {
-        const bJson = await bRes.json();
-        setBudgets(bJson.budgets || []);
-      }
-      if (cRes.ok) {
-        const cJson = await cRes.json();
-        setCategories(
-          (cJson.categories || []).filter((c: CategoryOption) => c.type === "expense")
-        );
-      }
+      const next = await fetchBudgets();
+      setBudgets(next.budgets);
+      setCategories(next.categories);
     } finally {
       setLoading(false);
     }
-  }, [month]);
+  }, [fetchBudgets]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    let active = true;
+    fetchBudgets()
+      .then((next) => {
+        if (!active) return;
+        setBudgets(next.budgets);
+        setCategories(next.categories);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [fetchBudgets]);
 
   async function saveBudget(e: React.FormEvent) {
     e.preventDefault();

@@ -85,29 +85,45 @@ export function BankSyncClient({ user }: { user: AuthenticatedUser }) {
   const [disconnectTarget, setDisconnectTarget] =
     useState<BankConnectionItem | null>(null);
 
+  const fetchSyncData = useCallback(async () => {
+    const [pRes, cRes] = await Promise.all([
+      fetch("/api/bank/providers"),
+      fetch("/api/bank/connections"),
+    ]);
+    const pJson = pRes.ok ? await pRes.json() : { providers: [] };
+    const cJson = cRes.ok ? await cRes.json() : { connections: [] };
+    return {
+      providers: pJson.providers || [],
+      connections: cJson.connections || [],
+    };
+  }, []);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [pRes, cRes] = await Promise.all([
-        fetch("/api/bank/providers"),
-        fetch("/api/bank/connections"),
-      ]);
-      if (pRes.ok) {
-        const pJson = await pRes.json();
-        setProviders(pJson.providers || []);
-      }
-      if (cRes.ok) {
-        const cJson = await cRes.json();
-        setConnections(cJson.connections || []);
-      }
+      const next = await fetchSyncData();
+      setProviders(next.providers);
+      setConnections(next.connections);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fetchSyncData]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    let active = true;
+    fetchSyncData()
+      .then((next) => {
+        if (!active) return;
+        setProviders(next.providers);
+        setConnections(next.connections);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [fetchSyncData]);
 
   async function handleConnectSubmit() {
     if (!selectedInst || !consentChecked) return;

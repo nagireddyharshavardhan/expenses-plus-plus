@@ -57,8 +57,19 @@ export function GoalsClient({ user }: { user: AuthenticatedUser }) {
   }, []);
 
   useEffect(() => {
-    loadGoals();
-  }, [loadGoals]);
+    let active = true;
+    fetch("/api/goals")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (active && json) setGoals(json.goals || []);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function handleCreateGoal(e: React.FormEvent) {
     e.preventDefault();

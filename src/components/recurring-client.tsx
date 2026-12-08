@@ -44,29 +44,45 @@ export function RecurringClient({ user }: { user: AuthenticatedUser }) {
   );
   const [saving, setSaving] = useState(false);
 
+  const fetchRecurring = useCallback(async () => {
+    const [rRes, cRes] = await Promise.all([
+      fetch("/api/recurring"),
+      fetch("/api/categories"),
+    ]);
+    const rJson = rRes.ok ? await rRes.json() : { recurringRules: [] };
+    const cJson = cRes.ok ? await cRes.json() : { categories: [] };
+    return {
+      rules: rJson.recurringRules || [],
+      categories: cJson.categories || [],
+    };
+  }, []);
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [rRes, cRes] = await Promise.all([
-        fetch("/api/recurring"),
-        fetch("/api/categories"),
-      ]);
-      if (rRes.ok) {
-        const json = await rRes.json();
-        setRules(json.recurringRules || []);
-      }
-      if (cRes.ok) {
-        const cJson = await cRes.json();
-        setCategories(cJson.categories || []);
-      }
+      const next = await fetchRecurring();
+      setRules(next.rules);
+      setCategories(next.categories);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fetchRecurring]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    let active = true;
+    fetchRecurring()
+      .then((next) => {
+        if (!active) return;
+        setRules(next.rules);
+        setCategories(next.categories);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [fetchRecurring]);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();

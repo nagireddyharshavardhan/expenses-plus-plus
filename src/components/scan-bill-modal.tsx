@@ -111,21 +111,20 @@ export function ScanBillModal({
     }
   }
 
-  useEffect(() => {
-    if (!open) {
-      stopCamera();
-      setStep("select");
-      setSelectedFile(null);
-      setPreviewUrl(null);
-      setRotation(0);
-      setTrimEdges(false);
-      setExtracted(null);
-      setReceiptUrl(null);
-      setCandidates([]);
-      setCameraError(null);
-      setScanStage("");
-    }
-  }, [open]);
+  function handleCloseModal() {
+    stopCamera();
+    setStep("select");
+    setSelectedFile(null);
+    setPreviewUrl(null);
+    setRotation(0);
+    setTrimEdges(false);
+    setExtracted(null);
+    setReceiptUrl(null);
+    setCandidates([]);
+    setCameraError(null);
+    setScanStage("");
+    onClose();
+  }
 
   useEffect(() => {
     if (!open || mode !== "camera" || step !== "select") {
@@ -133,13 +132,18 @@ export function ScanBillModal({
       return;
     }
     let active = true;
-    setCameraError(null);
 
     if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError(
-        "Camera API is not supported in this browser. Use Upload Receipt instead."
-      );
-      return;
+      Promise.resolve().then(() => {
+        if (active) {
+          setCameraError(
+            "Camera API is not supported in this browser. Use Upload Receipt instead."
+          );
+        }
+      });
+      return () => {
+        active = false;
+      };
     }
 
     navigator.mediaDevices
@@ -150,14 +154,17 @@ export function ScanBillModal({
           return;
         }
         streamRef.current = stream;
+        setCameraError(null);
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
         }
       })
       .catch(() => {
-        setCameraError(
-          "Camera permission denied or unavailable. Please allow camera access or upload a receipt image."
-        );
+        if (active) {
+          setCameraError(
+            "Camera permission denied or unavailable. Please allow camera access or upload a receipt image."
+          );
+        }
       });
 
     return () => {
@@ -425,7 +432,7 @@ export function ScanBillModal({
   return (
     <Modal
       open={open}
-      onClose={onClose}
+      onClose={handleCloseModal}
       title="Smart Receipt & Statement Scanner"
       description="Auto-fill merchant, amount, date, and category with AI Vision & enhanced OCR."
       maxWidthClass="max-w-2xl"

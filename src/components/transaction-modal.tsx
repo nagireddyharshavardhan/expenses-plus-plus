@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Modal } from "@/components/ui/dialog";
@@ -38,41 +38,32 @@ interface TransactionModalProps {
   onSaved: () => void;
 }
 
-export function TransactionModal({
-  open,
+function TransactionModalForm({
   onClose,
   categories,
   initialData,
   onSaved,
-}: TransactionModalProps) {
+}: Omit<TransactionModalProps, "open">) {
   const isEditing = Boolean(initialData?.id);
-  const [title, setTitle] = useState("");
-  const [merchant, setMerchant] = useState("");
-  const [amount, setAmount] = useState("");
-  const [type, setType] = useState<"expense" | "income">("expense");
-  const [categoryId, setCategoryId] = useState("");
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [paymentMethod, setPaymentMethod] = useState("UPI");
-  const [notes, setNotes] = useState("");
+  const [title, setTitle] = useState(initialData?.title || "");
+  const [merchant, setMerchant] = useState(initialData?.merchant || "");
+  const [amount, setAmount] = useState(
+    initialData?.amount ? String(initialData.amount) : ""
+  );
+  const [type, setType] = useState<"expense" | "income">(
+    initialData?.type === "income" ? "income" : "expense"
+  );
+  const [categoryId, setCategoryId] = useState(initialData?.categoryId || "");
+  const [date, setDate] = useState(() =>
+    initialData?.date
+      ? new Date(initialData.date).toISOString().slice(0, 10)
+      : new Date().toISOString().slice(0, 10)
+  );
+  const [paymentMethod, setPaymentMethod] = useState(
+    initialData?.paymentMethod || "UPI"
+  );
+  const [notes, setNotes] = useState(initialData?.notes || "");
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    setTitle(initialData?.title || "");
-    setMerchant(initialData?.merchant || "");
-    setAmount(initialData?.amount ? String(initialData.amount) : "");
-    const nextType =
-      initialData?.type === "income" ? "income" : "expense";
-    setType(nextType);
-    setCategoryId(initialData?.categoryId || "");
-    setDate(
-      initialData?.date
-        ? new Date(initialData.date).toISOString().slice(0, 10)
-        : new Date().toISOString().slice(0, 10)
-    );
-    setPaymentMethod(initialData?.paymentMethod || "UPI");
-    setNotes(initialData?.notes || "");
-  }, [open, initialData]);
 
   const filteredCategories = categories.filter((c) => c.type === type);
 
@@ -130,133 +121,154 @@ export function TransactionModal({
   }
 
   return (
+    <form onSubmit={handleSubmit} className="space-y-4">
+      <div className="grid grid-cols-2 gap-2 rounded-xl bg-muted p-1">
+        {(["expense", "income"] as const).map((t) => (
+          <button
+            key={t}
+            type="button"
+            onClick={() => {
+              setType(t);
+              setCategoryId("");
+            }}
+            className={`rounded-lg py-2 text-xs font-semibold capitalize transition cursor-pointer ${
+              type === t
+                ? "bg-card text-foreground shadow-xs"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {t}
+          </button>
+        ))}
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5 sm:col-span-2">
+          <Label htmlFor="tx-title">Title</Label>
+          <Input
+            id="tx-title"
+            required
+            placeholder="e.g. Swiggy Dinner"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="tx-amount">Amount</Label>
+          <Input
+            id="tx-amount"
+            type="number"
+            step="0.01"
+            min="0.01"
+            required
+            placeholder="0.00"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="tx-date">Date</Label>
+          <Input
+            id="tx-date"
+            type="date"
+            required
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="tx-category">Category</Label>
+          <Select
+            id="tx-category"
+            value={categoryId}
+            onChange={(e) => setCategoryId(e.target.value)}
+          >
+            <option value="">Uncategorized</option>
+            {filteredCategories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </Select>
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="tx-method">Payment Method</Label>
+          <Select
+            id="tx-method"
+            value={paymentMethod}
+            onChange={(e) => setPaymentMethod(e.target.value)}
+          >
+            {PAYMENT_METHODS.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </Select>
+        </div>
+
+        <div className="space-y-1.5 sm:col-span-2">
+          <Label htmlFor="tx-merchant">Merchant (optional)</Label>
+          <Input
+            id="tx-merchant"
+            placeholder="e.g. Swiggy, Amazon, TechCorp"
+            value={merchant}
+            onChange={(e) => setMerchant(e.target.value)}
+          />
+        </div>
+
+        <div className="space-y-1.5 sm:col-span-2">
+          <Label htmlFor="tx-notes">Notes (optional)</Label>
+          <Textarea
+            id="tx-notes"
+            rows={2}
+            placeholder="Any details or memo..."
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+          />
+        </div>
+      </div>
+
+      <div className="flex justify-end gap-2 pt-2">
+        <Button type="button" variant="outline" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={saving}>
+          {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+          {isEditing ? "Save Changes" : "Add Transaction"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+export function TransactionModal({
+  open,
+  onClose,
+  categories,
+  initialData,
+  onSaved,
+}: TransactionModalProps) {
+  const isEditing = Boolean(initialData?.id);
+  return (
     <Modal
       open={open}
       onClose={onClose}
       title={isEditing ? "Edit Transaction" : "Add Transaction"}
       description="Record an expense or income entry with category and payment details."
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="grid grid-cols-2 gap-2 rounded-xl bg-muted p-1">
-          {(["expense", "income"] as const).map((t) => (
-            <button
-              key={t}
-              type="button"
-              onClick={() => {
-                setType(t);
-                setCategoryId("");
-              }}
-              className={`rounded-lg py-2 text-xs font-semibold capitalize transition cursor-pointer ${
-                type === t
-                  ? "bg-card text-foreground shadow-xs"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {t}
-            </button>
-          ))}
-        </div>
-
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-1.5 sm:col-span-2">
-            <Label htmlFor="tx-title">Title</Label>
-            <Input
-              id="tx-title"
-              required
-              placeholder="e.g. Swiggy Dinner"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="tx-amount">Amount</Label>
-            <Input
-              id="tx-amount"
-              type="number"
-              step="0.01"
-              min="0.01"
-              required
-              placeholder="0.00"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="tx-date">Date</Label>
-            <Input
-              id="tx-date"
-              type="date"
-              required
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="tx-category">Category</Label>
-            <Select
-              id="tx-category"
-              value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
-            >
-              <option value="">Uncategorized</option>
-              {filteredCategories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </Select>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="tx-method">Payment Method</Label>
-            <Select
-              id="tx-method"
-              value={paymentMethod}
-              onChange={(e) => setPaymentMethod(e.target.value)}
-            >
-              {PAYMENT_METHODS.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </Select>
-          </div>
-
-          <div className="space-y-1.5 sm:col-span-2">
-            <Label htmlFor="tx-merchant">Merchant (optional)</Label>
-            <Input
-              id="tx-merchant"
-              placeholder="e.g. Swiggy, Amazon, TechCorp"
-              value={merchant}
-              onChange={(e) => setMerchant(e.target.value)}
-            />
-          </div>
-
-          <div className="space-y-1.5 sm:col-span-2">
-            <Label htmlFor="tx-notes">Notes (optional)</Label>
-            <Textarea
-              id="tx-notes"
-              rows={2}
-              placeholder="Any details or memo..."
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-            />
-          </div>
-        </div>
-
-        <div className="flex justify-end gap-2 pt-2">
-          <Button type="button" variant="outline" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={saving}>
-            {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-            {isEditing ? "Save Changes" : "Add Transaction"}
-          </Button>
-        </div>
-      </form>
+      {open && (
+        <TransactionModalForm
+          key={initialData?.id || "new"}
+          onClose={onClose}
+          categories={categories}
+          initialData={initialData}
+          onSaved={onSaved}
+        />
+      )}
     </Modal>
   );
 }
