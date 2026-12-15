@@ -9,6 +9,7 @@ export const createTransactionSchema = z.object({
     .number()
     .positive("Amount must be greater than zero")
     .max(100_000_000, "Amount exceeds allowed limit"),
+  currency: z.enum(["INR", "USD", "EUR", "GBP"]).optional(),
   type: transactionTypeSchema.default("expense"),
   categoryId: z.string().trim().min(1).optional().nullable(),
   date: z.coerce.date(),

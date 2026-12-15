@@ -107,6 +107,8 @@ interface DashboardPayload {
     title: string;
     merchant: string | null;
     amount: number;
+    currency?: string;
+    convertedAmount?: number;
     type: string;
     date: string;
     paymentMethod: string;
@@ -515,14 +517,23 @@ export function DashboardClient({ user }: { user: AuthenticatedUser }) {
                       </p>
                     </div>
                     <span
-                      className={`font-mono text-xs font-semibold tabular-nums shrink-0 ${
+                      className={`font-mono text-xs font-semibold tabular-nums shrink-0 text-right ${
                         tx.type === "income"
                           ? "text-emerald-500"
                           : "text-foreground"
                       }`}
                     >
-                      {tx.type === "income" ? "+" : "-"}
-                      {fmt(tx.amount)}
+                      <div>
+                        {tx.type === "income" ? "+" : "-"}
+                        {formatCurrency(tx.amount, tx.currency || user.currency)}
+                      </div>
+                      {tx.currency &&
+                        tx.currency !== user.currency &&
+                        tx.convertedAmount != null && (
+                          <div className="text-[10px] font-normal text-muted-foreground">
+                            ≈ {formatCurrency(tx.convertedAmount, user.currency)}
+                          </div>
+                        )}
                     </span>
                   </div>
                 ))
@@ -667,6 +678,7 @@ export function DashboardClient({ user }: { user: AuthenticatedUser }) {
         open={txModalOpen}
         onClose={() => setTxModalOpen(false)}
         categories={data?.categories || []}
+        userCurrency={user.currency}
         onSaved={loadDashboard}
       />
 

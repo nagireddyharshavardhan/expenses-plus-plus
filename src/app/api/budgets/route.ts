@@ -4,6 +4,7 @@ import { getPrisma } from "@/lib/prisma";
 import { upsertBudgetSchema } from "@/lib/validation";
 import { getMonthKey } from "@/lib/format";
 import { toNumber } from "@/lib/finance";
+import { convertCurrency, getExchangeRates } from "@/lib/currency";
 
 export async function GET(request: NextRequest) {
   const { user, errorResponse } = await requireApiUser();
@@ -23,7 +24,7 @@ export async function GET(request: NextRequest) {
   const end = new Date(Number(yStr), Number(mStr), 1);
 
   const prisma = getPrisma();
-  const [budgets, txs] = await Promise.all([
+  const [budgets, txs, rates] = await Promise.all([
     prisma.budget.findMany({
       where: { userId: user.id, month },
       include: { category: true },
@@ -35,16 +36,23 @@ export async function GET(request: NextRequest) {
         type: "expense",
         date: { gte: start, lt: end },
       },
-      select: { categoryId: true, amount: true },
+      select: { categoryId: true, amount: true, currency: true },
     }),
+    getExchangeRates(),
   ]);
 
   const spentByCategory = new Map<string, number>();
   for (const t of txs) {
     if (!t.categoryId) continue;
+    const converted = convertCurrency(
+      toNumber(t.amount),
+      t.currency,
+      user.currency,
+      rates
+    );
     spentByCategory.set(
       t.categoryId,
-      (spentByCategory.get(t.categoryId) ?? 0) + toNumber(t.amount)
+      (spentByCategory.get(t.categoryId) ?? 0) + converted
     );
   }
 

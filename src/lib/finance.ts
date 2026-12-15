@@ -1,6 +1,7 @@
 import { getPrisma } from "@/lib/prisma";
 import { getMonthKey } from "@/lib/format";
 import { ensureUserDefaultCategories } from "@/lib/seed-user";
+import { convertCurrency, getExchangeRates } from "@/lib/currency";
 
 export function toNumber(val: unknown): number {
   if (typeof val === "number") return Number.isFinite(val) ? val : 0;
@@ -104,7 +105,8 @@ export interface BudgetAlertInfo {
 export async function evaluateBudgetAlerts(
   userId: string,
   categoryId: string | null | undefined,
-  txDate: Date
+  txDate: Date,
+  targetCurrency: string = "INR"
 ): Promise<BudgetAlertInfo | null> {
   if (!categoryId) return null;
   const prisma = getPrisma();
@@ -126,17 +128,24 @@ export async function evaluateBudgetAlerts(
   const start = new Date(Number(yearStr), Number(monthStr) - 1, 1);
   const end = new Date(Number(yearStr), Number(monthStr), 1);
 
-  const agg = await prisma.transaction.aggregate({
-    where: {
-      userId,
-      categoryId,
-      type: "expense",
-      date: { gte: start, lt: end },
-    },
-    _sum: { amount: true },
-  });
+  const [txs, rates] = await Promise.all([
+    prisma.transaction.findMany({
+      where: {
+        userId,
+        categoryId,
+        type: "expense",
+        date: { gte: start, lt: end },
+      },
+      select: { amount: true, currency: true },
+    }),
+    getExchangeRates(),
+  ]);
 
-  const spent = toNumber(agg._sum.amount);
+  const spent = txs.reduce(
+    (sum, t) =>
+      sum + convertCurrency(toNumber(t.amount), t.currency, targetCurrency, rates),
+    0
+  );
   const limit = toNumber(budget.limitAmount);
   if (limit <= 0) return null;
 
@@ -177,11 +186,24 @@ export async function evaluateBudgetAlerts(
   return null;
 }
 
-export async function getDashboardData(userId: string, month?: string) {
+export async function getDashboardData(
+  userId: string,
+  month?: string,
+  targetCurrency?: string
+) {
   await ensureUserDefaultCategories(userId);
   await processDueRecurringRules(userId);
 
   const prisma = getPrisma();
+  const userRow = targetCurrency
+    ? null
+    : await prisma.user.findUnique({
+        where: { id: userId },
+        select: { currency: true },
+      });
+  const baseCurrency = targetCurrency || userRow?.currency || "INR";
+  const rates = await getExchangeRates();
+
   const targetMonth = month && /^\d{4}-\d{2}$/.test(month) ? month : getMonthKey();
   const [yStr, mStr] = targetMonth.split("-");
   const year = Number(yStr);
@@ -196,7 +218,7 @@ export async function getDashboardData(userId: string, month?: string) {
     await Promise.all([
       prisma.transaction.findMany({
         where: { userId },
-        select: { type: true, amount: true },
+        select: { type: true, amount: true, currency: true },
       }),
       prisma.transaction.findMany({
         where: {
@@ -211,7 +233,7 @@ export async function getDashboardData(userId: string, month?: string) {
           userId,
           date: { gte: sixMonthsAgo, lt: monthEnd },
         },
-        select: { type: true, amount: true, date: true },
+        select: { type: true, amount: true, currency: true, date: true },
       }),
       prisma.budget.findMany({
         where: { userId, month: targetMonth },
@@ -237,7 +259,7 @@ export async function getDashboardData(userId: string, month?: string) {
   let totalIncomeAll = 0;
   let totalExpenseAll = 0;
   for (const t of allTxs) {
-    const amt = toNumber(t.amount);
+    const amt = convertCurrency(toNumber(t.amount), t.currency, baseCurrency, rates);
     if (t.type === "income") totalIncomeAll += amt;
     else totalExpenseAll += amt;
   }
@@ -250,7 +272,7 @@ export async function getDashboardData(userId: string, month?: string) {
   >();
 
   for (const t of monthTxs) {
-    const amt = toNumber(t.amount);
+    const amt = convertCurrency(toNumber(t.amount), t.currency, baseCurrency, rates);
     if (t.type === "income") {
       monthIncome += amt;
     } else {
@@ -291,7 +313,7 @@ export async function getDashboardData(userId: string, month?: string) {
     const key = getMonthKey(new Date(t.date));
     const bucket = trendMap.get(key);
     if (!bucket) continue;
-    const amt = toNumber(t.amount);
+    const amt = convertCurrency(toNumber(t.amount), t.currency, baseCurrency, rates);
     if (t.type === "income") bucket.income += amt;
     else bucket.expense += amt;
   }
@@ -307,40 +329,46 @@ export async function getDashboardData(userId: string, month?: string) {
       color: b.category.color,
       month: b.month,
       limitAmount: limit,
-      spentAmount: spent,
+      spentAmount: Math.round(spent * 100) / 100,
       percentage,
       status: percentage >= 100 ? "exceeded" : percentage >= 80 ? "warning" : "ok",
     };
   });
 
-  const recentTransactions = monthTxs.slice(0, 8).map((t) => ({
-    id: t.id,
-    title: t.title,
-    merchant: t.merchant,
-    amount: toNumber(t.amount),
-    type: t.type,
-    date: t.date.toISOString(),
-    paymentMethod: t.paymentMethod,
-    source: t.source,
-    receiptUrl: t.receiptUrl,
-    category: t.category
-      ? {
-          id: t.category.id,
-          name: t.category.name,
-          color: t.category.color,
-          icon: t.category.icon,
-        }
-      : null,
-  }));
+  const recentTransactions = monthTxs.slice(0, 8).map((t) => {
+    const origAmt = toNumber(t.amount);
+    return {
+      id: t.id,
+      title: t.title,
+      merchant: t.merchant,
+      amount: origAmt,
+      currency: t.currency,
+      convertedAmount: convertCurrency(origAmt, t.currency, baseCurrency, rates),
+      type: t.type,
+      date: t.date.toISOString(),
+      paymentMethod: t.paymentMethod,
+      source: t.source,
+      receiptUrl: t.receiptUrl,
+      category: t.category
+        ? {
+            id: t.category.id,
+            name: t.category.name,
+            color: t.category.color,
+            icon: t.category.icon,
+          }
+        : null,
+    };
+  });
 
   return {
     month: targetMonth,
+    currency: baseCurrency,
     cards: {
-      totalBalance: totalIncomeAll - totalExpenseAll,
-      monthlyIncome: monthIncome,
-      monthlyExpense: monthExpense,
+      totalBalance: Math.round((totalIncomeAll - totalExpenseAll) * 100) / 100,
+      monthlyIncome: Math.round(monthIncome * 100) / 100,
+      monthlyExpense: Math.round(monthExpense * 100) / 100,
       savingsRate,
-      monthlyNet: monthIncome - monthExpense,
+      monthlyNet: Math.round((monthIncome - monthExpense) * 100) / 100,
     },
     categoryBreakdown,
     monthlyTrends: Array.from(trendMap.values()),

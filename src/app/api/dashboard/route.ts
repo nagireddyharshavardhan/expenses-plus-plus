@@ -8,7 +8,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const month = request.nextUrl.searchParams.get("month") || undefined;
-    const data = await getDashboardData(user.id, month);
+    const data = await getDashboardData(user.id, month, user.currency);
     return NextResponse.json(data);
   } catch (error) {
     console.error("[Dashboard GET]", error);

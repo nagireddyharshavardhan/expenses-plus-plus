@@ -1,6 +1,7 @@
 import { getPrisma } from "@/lib/prisma";
 import { getMonthKey, formatCurrency } from "@/lib/format";
 import { toNumber } from "@/lib/finance";
+import { convertCurrency, getExchangeRates } from "@/lib/currency";
 
 export interface SanitizedFinancialContext {
   currency: string;
@@ -66,7 +67,7 @@ export async function buildSanitizedFinancialContext(
   const curEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
   const prevStart = new Date(prevDate.getFullYear(), prevDate.getMonth(), 1);
 
-  const [txs, budgets, goals, categories, recurringRules] = await Promise.all([
+  const [txs, budgets, goals, categories, recurringRules, rates] = await Promise.all([
     prisma.transaction.findMany({
       where: {
         userId,
@@ -91,6 +92,7 @@ export async function buildSanitizedFinancialContext(
       where: { userId, active: true, type: "expense" },
       select: { title: true, amount: true, frequency: true, isSubscription: true },
     }),
+    getExchangeRates(),
   ]);
 
   let currentMonthIncome = 0;
@@ -102,7 +104,7 @@ export async function buildSanitizedFinancialContext(
   const prevCatMap = new Map<string, number>();
 
   for (const t of txs) {
-    const amt = toNumber(t.amount);
+    const amt = convertCurrency(toNumber(t.amount), t.currency, currency, rates);
     const catName = t.category?.name ?? "Uncategorized";
     const isCur = t.date >= curStart;
 
@@ -216,7 +218,7 @@ export async function buildSanitizedFinancialContext(
       title: t.title.slice(0, 80),
       category: t.category?.name ?? "Uncategorized",
       type: t.type,
-      amount: toNumber(t.amount),
+      amount: convertCurrency(toNumber(t.amount), t.currency, currency, rates),
     })),
     availableCategories: categories,
   };

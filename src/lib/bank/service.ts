@@ -216,6 +216,10 @@ export async function syncBankConnection(
         accountIdMap.get(tx.externalAccountId) ??
         connection.accounts[0]?.id ??
         null;
+      const accountCurrency =
+        connection.accounts.find((a) => a.id === bankAccountId)?.currency ??
+        connection.accounts[0]?.currency ??
+        "INR";
 
       const created = await prisma.transaction.create({
         data: {
@@ -224,6 +228,7 @@ export async function syncBankConnection(
           title: tx.title,
           merchant: tx.merchant,
           amount: tx.amount,
+          currency: accountCurrency,
           type: tx.type,
           date: new Date(tx.date),
           paymentMethod: tx.paymentMethod,

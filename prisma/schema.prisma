@@ -120,6 +120,7 @@ model Transaction {
   title           String
   merchant        String?
   amount          Decimal  @db.Decimal(12, 2)
+  currency        String   @default("INR")
   type            String   @default("expense") // "expense" | "income"
   date            DateTime
   paymentMethod   String   @default("UPI")

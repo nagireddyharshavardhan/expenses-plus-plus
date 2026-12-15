@@ -501,8 +501,17 @@ export function TransactionsClient({ user }: { user: AuthenticatedUser }) {
                           tx.type === "income" ? "text-emerald-500" : ""
                         }`}
                       >
-                        {tx.type === "income" ? "+" : "-"}
-                        {formatCurrency(tx.amount, user.currency)}
+                        <div>
+                          {tx.type === "income" ? "+" : "-"}
+                          {formatCurrency(tx.amount, tx.currency || user.currency)}
+                        </div>
+                        {tx.currency &&
+                          tx.currency !== user.currency &&
+                          tx.convertedAmount != null && (
+                            <div className="text-[11px] font-normal text-muted-foreground">
+                              ≈ {formatCurrency(tx.convertedAmount, user.currency)}
+                            </div>
+                          )}
                       </td>
                       <td className="py-3 px-4 text-right">
                         <div className="inline-flex gap-1">
@@ -568,6 +577,7 @@ export function TransactionsClient({ user }: { user: AuthenticatedUser }) {
         open={txModalOpen}
         onClose={() => setTxModalOpen(false)}
         categories={categories}
+        userCurrency={user.currency}
         initialData={editingTx}
         onSaved={loadTransactions}
       />

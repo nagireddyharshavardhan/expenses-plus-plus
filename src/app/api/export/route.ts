@@ -3,6 +3,7 @@ import { requireApiUser } from "@/lib/session";
 import { getPrisma } from "@/lib/prisma";
 import { escapeCsvCell } from "@/lib/csv";
 import { toNumber } from "@/lib/finance";
+import { convertCurrency, getExchangeRates } from "@/lib/currency";
 
 export async function GET(request: NextRequest) {
   const { user, errorResponse } = await requireApiUser();
@@ -14,40 +15,48 @@ export async function GET(request: NextRequest) {
   const endDate = request.nextUrl.searchParams.get("endDate");
 
   const prisma = getPrisma();
-  const txs = await prisma.transaction.findMany({
-    where: {
-      userId: user.id,
-      ...(type === "expense" || type === "income" ? { type } : {}),
-      ...(startDate || endDate
-        ? {
-            date: {
-              ...(startDate ? { gte: new Date(startDate) } : {}),
-              ...(endDate ? { lte: new Date(endDate) } : {}),
-            },
-          }
-        : {}),
-    },
-    include: { category: true },
-    orderBy: { date: "desc" },
-    take: 2000,
-  });
+  const [txs, rates] = await Promise.all([
+    prisma.transaction.findMany({
+      where: {
+        userId: user.id,
+        ...(type === "expense" || type === "income" ? { type } : {}),
+        ...(startDate || endDate
+          ? {
+              date: {
+                ...(startDate ? { gte: new Date(startDate) } : {}),
+                ...(endDate ? { lte: new Date(endDate) } : {}),
+              },
+            }
+          : {}),
+      },
+      include: { category: true },
+      orderBy: { date: "desc" },
+      take: 2000,
+    }),
+    getExchangeRates(),
+  ]);
 
   if (format === "json") {
     return NextResponse.json({
       currency: user.currency,
       dateFormat: user.dateFormat,
       userName: user.name,
-      transactions: txs.map((t) => ({
-        date: t.date.toISOString().slice(0, 10),
-        title: t.title,
-        merchant: t.merchant || "",
-        category: t.category?.name || "Uncategorized",
-        type: t.type,
-        amount: toNumber(t.amount),
-        paymentMethod: t.paymentMethod,
-        source: t.source,
-        notes: t.notes || "",
-      })),
+      transactions: txs.map((t) => {
+        const amt = toNumber(t.amount);
+        return {
+          date: t.date.toISOString().slice(0, 10),
+          title: t.title,
+          merchant: t.merchant || "",
+          category: t.category?.name || "Uncategorized",
+          type: t.type,
+          amount: amt,
+          currency: t.currency,
+          convertedAmount: convertCurrency(amt, t.currency, user.currency, rates),
+          paymentMethod: t.paymentMethod,
+          source: t.source,
+          notes: t.notes || "",
+        };
+      }),
     });
   }
 
@@ -58,24 +67,30 @@ export async function GET(request: NextRequest) {
     "Category",
     "Type",
     "Amount",
+    "Currency",
+    `Converted (${user.currency})`,
     "Payment Method",
     "Source",
     "Notes",
   ].join(",");
 
-  const lines = txs.map((t) =>
-    [
+  const lines = txs.map((t) => {
+    const amt = toNumber(t.amount);
+    const converted = convertCurrency(amt, t.currency, user.currency, rates);
+    return [
       escapeCsvCell(t.date.toISOString().slice(0, 10)),
       escapeCsvCell(t.title),
       escapeCsvCell(t.merchant || ""),
       escapeCsvCell(t.category?.name || "Uncategorized"),
       escapeCsvCell(t.type),
-      escapeCsvCell(toNumber(t.amount)),
+      escapeCsvCell(amt),
+      escapeCsvCell(t.currency),
+      escapeCsvCell(converted),
       escapeCsvCell(t.paymentMethod),
       escapeCsvCell(t.source),
       escapeCsvCell(t.notes || ""),
-    ].join(",")
-  );
+    ].join(",");
+  });
 
   const csvContent = [header, ...lines].join("\n");
   return new NextResponse(csvContent, {

@@ -3,6 +3,7 @@ import { requireApiUser } from "@/lib/session";
 import { getPrisma } from "@/lib/prisma";
 import { createTransactionSchema } from "@/lib/validation";
 import { evaluateBudgetAlerts, toNumber } from "@/lib/finance";
+import { convertCurrency, getExchangeRates } from "@/lib/currency";
 import { Prisma } from "@/generated/prisma/client";
 
 export async function GET(request: NextRequest) {
@@ -76,7 +77,7 @@ export async function GET(request: NextRequest) {
           : { date: sortOrder };
 
     const prisma = getPrisma();
-    const [total, items] = await Promise.all([
+    const [total, items, rates] = await Promise.all([
       prisma.transaction.count({ where }),
       prisma.transaction.findMany({
         where,
@@ -85,13 +86,18 @@ export async function GET(request: NextRequest) {
         skip: (page - 1) * pageSize,
         take: pageSize,
       }),
+      getExchangeRates(),
     ]);
 
     return NextResponse.json({
-      transactions: items.map((t) => ({
-        ...t,
-        amount: toNumber(t.amount),
-      })),
+      transactions: items.map((t) => {
+        const amt = toNumber(t.amount);
+        return {
+          ...t,
+          amount: amt,
+          convertedAmount: convertCurrency(amt, t.currency, user.currency, rates),
+        };
+      }),
       pagination: {
         total,
         page,
@@ -143,6 +149,7 @@ export async function POST(request: NextRequest) {
         title: parsed.data.title,
         merchant: parsed.data.merchant ?? null,
         amount: parsed.data.amount,
+        currency: parsed.data.currency || user.currency || "INR",
         type: parsed.data.type,
         categoryId: parsed.data.categoryId ?? null,
         date: parsed.data.date,
@@ -157,7 +164,12 @@ export async function POST(request: NextRequest) {
 
     const budgetAlert =
       created.type === "expense"
-        ? await evaluateBudgetAlerts(user.id, created.categoryId, created.date)
+        ? await evaluateBudgetAlerts(
+            user.id,
+            created.categoryId,
+            created.date,
+            user.currency
+          )
         : null;
 
     return NextResponse.json(

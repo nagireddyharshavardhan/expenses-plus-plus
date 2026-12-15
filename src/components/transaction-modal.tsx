@@ -6,7 +6,8 @@ import { toast } from "sonner";
 import { Modal } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select, Textarea } from "@/components/ui/input";
-import { PAYMENT_METHODS } from "@/lib/format";
+import { CURRENCY_CONFIG, PAYMENT_METHODS, formatCurrency } from "@/lib/format";
+import { convertCurrency } from "@/lib/currency";
 
 export interface CategoryOption {
   id: string;
@@ -21,6 +22,8 @@ export interface TransactionRecord {
   title: string;
   merchant?: string | null;
   amount: number;
+  currency?: string;
+  convertedAmount?: number;
   type: string;
   categoryId?: string | null;
   date: string;
@@ -34,6 +37,7 @@ interface TransactionModalProps {
   open: boolean;
   onClose: () => void;
   categories: CategoryOption[];
+  userCurrency?: string;
   initialData?: Partial<TransactionRecord> | null;
   onSaved: () => void;
 }
@@ -41,6 +45,7 @@ interface TransactionModalProps {
 function TransactionModalForm({
   onClose,
   categories,
+  userCurrency = "INR",
   initialData,
   onSaved,
 }: Omit<TransactionModalProps, "open">) {
@@ -49,6 +54,9 @@ function TransactionModalForm({
   const [merchant, setMerchant] = useState(initialData?.merchant || "");
   const [amount, setAmount] = useState(
     initialData?.amount ? String(initialData.amount) : ""
+  );
+  const [currency, setCurrency] = useState(
+    initialData?.currency || userCurrency
   );
   const [type, setType] = useState<"expense" | "income">(
     initialData?.type === "income" ? "income" : "expense"
@@ -89,6 +97,7 @@ function TransactionModalForm({
           title: title.trim(),
           merchant: merchant.trim() || null,
           amount: numericAmount,
+          currency,
           type,
           categoryId: categoryId || null,
           date,
@@ -156,16 +165,35 @@ function TransactionModalForm({
 
         <div className="space-y-1.5">
           <Label htmlFor="tx-amount">Amount</Label>
-          <Input
-            id="tx-amount"
-            type="number"
-            step="0.01"
-            min="0.01"
-            required
-            placeholder="0.00"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-          />
+          <div className="flex gap-2">
+            <Input
+              id="tx-amount"
+              type="number"
+              step="0.01"
+              min="0.01"
+              required
+              placeholder="0.00"
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
+            <Select
+              aria-label="Transaction currency"
+              value={currency}
+              onChange={(e) => setCurrency(e.target.value)}
+              className="w-24 shrink-0"
+            >
+              {Object.keys(CURRENCY_CONFIG).map((code) => (
+                <option key={code} value={code}>
+                  {code}
+                </option>
+              ))}
+            </Select>
+          </div>
+          {currency !== userCurrency && Number(amount) > 0 && (
+            <p className="text-[11px] text-muted-foreground font-mono">
+              ≈ {formatCurrency(convertCurrency(Number(amount), currency, userCurrency), userCurrency)} in {userCurrency}
+            </p>
+          )}
         </div>
 
         <div className="space-y-1.5">
@@ -249,6 +277,7 @@ export function TransactionModal({
   open,
   onClose,
   categories,
+  userCurrency = "INR",
   initialData,
   onSaved,
 }: TransactionModalProps) {
@@ -265,6 +294,7 @@ export function TransactionModal({
           key={initialData?.id || "new"}
           onClose={onClose}
           categories={categories}
+          userCurrency={userCurrency}
           initialData={initialData}
           onSaved={onSaved}
         />

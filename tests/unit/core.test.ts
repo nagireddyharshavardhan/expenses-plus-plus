@@ -23,6 +23,7 @@ import {
 import { MockBankAdapter } from "@/lib/bank/providers/mock";
 import { parseReceiptText } from "@/lib/receipt-ocr";
 import { parseBankStatementText } from "@/lib/pdf-statement";
+import { convertCurrency, DEFAULT_USD_RATES } from "@/lib/currency";
 
 describe("Crypto helpers", () => {
   it("encrypts and decrypts bank access tokens round-trip", () => {
@@ -339,5 +340,16 @@ describe("PDF & Indian Bank CSV statement parsers", () => {
     const overReply = buildFallbackAssistantReply("Where am I overspending?", ctx);
     expect(overReply.text).toContain("Shopping");
     expect(overReply.text).toContain("180%");
+  });
+});
+
+describe("Multi-currency conversion", () => {
+  it("converts USD, EUR, GBP into INR accurately for mixed-currency totals", () => {
+    expect(convertCurrency(100, "INR", "INR", DEFAULT_USD_RATES)).toBe(100);
+    expect(convertCurrency(10, "USD", "INR", DEFAULT_USD_RATES)).toBe(845);
+    const eurToInr = convertCurrency(50, "EUR", "INR", DEFAULT_USD_RATES);
+    expect(eurToInr).toBeCloseTo(4592.39, 1);
+    const gbpToUsd = convertCurrency(79, "GBP", "USD", DEFAULT_USD_RATES);
+    expect(gbpToUsd).toBe(100);
   });
 });

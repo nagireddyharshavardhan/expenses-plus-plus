@@ -84,7 +84,12 @@ export async function PATCH(
 
     const budgetAlert =
       updated.type === "expense"
-        ? await evaluateBudgetAlerts(user.id, updated.categoryId, updated.date)
+        ? await evaluateBudgetAlerts(
+            user.id,
+            updated.categoryId,
+            updated.date,
+            user.currency
+          )
         : null;
 
     return NextResponse.json({

@@ -18,7 +18,7 @@ import { Modal } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input, Label, Select } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { PAYMENT_METHODS, formatCurrency } from "@/lib/format";
+import { CURRENCY_CONFIG, PAYMENT_METHODS, formatCurrency } from "@/lib/format";
 import {
   preprocessReceiptImage,
   runClientReceiptOcr,
@@ -96,6 +96,7 @@ export function ScanBillModal({
   const [merchant, setMerchant] = useState("");
   const [date, setDate] = useState("");
   const [amount, setAmount] = useState("");
+  const [txCurrency, setTxCurrency] = useState(currency);
   const [tax, setTax] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("UPI");
@@ -291,6 +292,7 @@ export function ScanBillModal({
       setMerchant(ext.merchant || "Scanned Receipt");
       setDate(ext.date || new Date().toISOString().slice(0, 10));
       setAmount(ext.totalAmount > 0 ? String(ext.totalAmount) : "");
+      setTxCurrency(ext.currency || currency);
       setTax(ext.tax != null ? String(ext.tax) : "");
       setCategoryId(
         ext.suggestedCategoryId || matchExpenseCategory(ext.suggestedCategory)
@@ -322,6 +324,7 @@ export function ScanBillModal({
           title: merchant.trim(),
           merchant: merchant.trim(),
           amount: numericAmount,
+          currency: txCurrency,
           type: "expense",
           categoryId: categoryId || null,
           date,
@@ -717,15 +720,29 @@ export function ScanBillModal({
 
             <div className="space-y-1.5">
               <Label htmlFor="scan-amount">Total Amount</Label>
-              <Input
-                id="scan-amount"
-                type="number"
-                step="0.01"
-                min="0.01"
-                required
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-              />
+              <div className="flex gap-2">
+                <Input
+                  id="scan-amount"
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                />
+                <Select
+                  aria-label="Receipt currency"
+                  value={txCurrency}
+                  onChange={(e) => setTxCurrency(e.target.value)}
+                  className="w-24 shrink-0"
+                >
+                  {Object.keys(CURRENCY_CONFIG).map((code) => (
+                    <option key={code} value={code}>
+                      {code}
+                    </option>
+                  ))}
+                </Select>
+              </div>
             </div>
 
             <div className="space-y-1.5">
