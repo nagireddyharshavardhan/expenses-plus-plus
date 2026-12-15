@@ -50,6 +50,7 @@ interface StatementCandidate {
   tempId: string;
   title: string;
   amount: number;
+  currency?: string;
   type: "expense" | "income";
   date: string;
   categoryId: string | null;
@@ -406,6 +407,7 @@ export function ScanBillModal({
           rows: chosen.map((c) => ({
             title: c.title,
             amount: c.amount,
+            currency: c.currency || currency,
             type: c.type,
             categoryId: c.categoryId,
             date: c.date,
@@ -885,7 +887,7 @@ export function ScanBillModal({
                     }`}
                   >
                     {c.type === "income" ? "+" : "-"}
-                    {formatCurrency(c.amount, currency)}
+                    {formatCurrency(c.amount, c.currency || currency)}
                   </span>
                 </div>
               </label>

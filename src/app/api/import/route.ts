@@ -15,6 +15,7 @@ const importBodySchema = z.object({
         title: z.string().trim().min(1).max(160),
         merchant: z.string().trim().max(120).optional().nullable(),
         amount: z.coerce.number().positive().max(100_000_000),
+        currency: z.enum(["INR", "USD", "EUR", "GBP"]).optional(),
         type: z.enum(["expense", "income"]).default("expense"),
         category: z.string().trim().optional(),
         categoryId: z.string().trim().optional().nullable(),
@@ -109,6 +110,9 @@ export async function POST(request: NextRequest) {
         ) ??
         null;
 
+      const rowCurrency =
+        "currency" in row && row.currency ? row.currency : user.currency;
+
       const created = await prisma.transaction.create({
         data: {
           userId: user.id,
@@ -116,6 +120,7 @@ export async function POST(request: NextRequest) {
           title: row.title,
           merchant: "merchant" in row ? (row.merchant ?? null) : null,
           amount: row.amount,
+          currency: rowCurrency,
           type: row.type,
           date: new Date(row.date),
           paymentMethod: row.paymentMethod || "Bank Transfer",

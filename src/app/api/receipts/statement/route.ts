@@ -93,6 +93,7 @@ export async function POST(request: NextRequest) {
     let extracted: Array<{
       title: string;
       amount: number;
+      currency?: "INR" | "USD" | "EUR" | "GBP";
       type: "expense" | "income";
       date: string;
       suggestedCategory: string;
@@ -193,6 +194,7 @@ export async function POST(request: NextRequest) {
         tempId: `stmt_${idx}`,
         title: item.title,
         amount: item.amount,
+        currency: item.currency || user.currency,
         type: item.type,
         date: item.date,
         categoryId: matchedCat?.id ?? null,

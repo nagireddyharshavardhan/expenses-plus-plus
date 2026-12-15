@@ -352,4 +352,30 @@ describe("Multi-currency conversion", () => {
     const gbpToUsd = convertCurrency(79, "GBP", "USD", DEFAULT_USD_RATES);
     expect(gbpToUsd).toBe(100);
   });
+
+  it("parses US bank statement PDFs with MM/DD dates, .26 decimals, USD currency, and Page 1/2 dedup", () => {
+    const sampleUsPdf = `
+      SAMPLE Statement of Account 12345678
+      JAMES C. MORRISON
+      YOUR CITY, USA 03087
+      Beginning balance on October 10 $69.96
+      10/02 POS PURCHASE 4.23 65.73
+      10/03 PREAUTHORIZED CREDIT 763.01 828.74
+      10/22 ATM WITHDRAWAL 140.00 1076.92
+      11/09 INTEREST CREDIT .26 598.71
+      11/09 SERVICE CHARGE 12.00 586.71
+      Page 2 of 2
+      10/03 PREAUTHORIZED CREDIT PAYROLL 0987654678990 763.01
+    `;
+    const rows = parseBankStatementText(sampleUsPdf);
+    expect(rows).toHaveLength(5);
+    expect(rows[0].currency).toBe("USD");
+    expect(rows[0].amount).toBe(4.23);
+    expect(rows[1].type).toBe("income");
+    expect(rows[1].amount).toBe(763.01);
+    expect(rows[3].type).toBe("income");
+    expect(rows[3].amount).toBe(0.26);
+    expect(rows[4].type).toBe("expense");
+    expect(rows[4].amount).toBe(12);
+  });
 });
