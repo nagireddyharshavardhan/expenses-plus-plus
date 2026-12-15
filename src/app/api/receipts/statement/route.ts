@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateText, Output } from "ai";
+import { extractText } from "unpdf";
 import { z } from "zod";
 import { requireApiUser } from "@/lib/session";
 import { getPrisma } from "@/lib/prisma";
 import { isLikelyDuplicate, parseTransactionsCsv } from "@/lib/csv";
+import { parseBankStatementText } from "@/lib/pdf-statement";
 import { toNumber } from "@/lib/finance";
 import { getGeminiModel } from "@/lib/ai/model";
 import {
@@ -111,40 +113,64 @@ export async function POST(request: NextRequest) {
         paymentMethod: r.paymentMethod || "Bank Transfer",
       }));
     } else if (isPdf) {
-      const buffer = Buffer.from(await file.arrayBuffer());
+      const arrayBuf = await file.arrayBuffer();
+      const buffer = Buffer.from(arrayBuf);
       const model = getGeminiModel();
-      if (!model) {
+
+      if (model) {
+        try {
+          const catNames = categories
+            .map((c) => `${c.name} (${c.type})`)
+            .join(", ");
+          const { output } = await generateText({
+            model,
+            output: Output.object({ schema: statementSchema }),
+            messages: [
+              {
+                role: "user",
+                content: [
+                  {
+                    type: "text",
+                    text: `Extract all transactions from this bank statement PDF. For each line item, return title, positive amount, type ("expense" or "income"), date (YYYY-MM-DD), paymentMethod, and suggestedCategory chosen from: ${catNames}.`,
+                  },
+                  {
+                    type: "file",
+                    data: buffer,
+                    mediaType: "application/pdf",
+                  },
+                ],
+              },
+            ],
+          });
+          extracted = output?.transactions ?? [];
+        } catch (aiErr) {
+          console.warn("[Statement PDF] AI fallback to unpdf text parser:", aiErr);
+        }
+      }
+
+      if (extracted.length === 0) {
+        try {
+          const pdfRes = await extractText(new Uint8Array(arrayBuf), {
+            mergePages: true,
+          });
+          const rawPdfText = Array.isArray(pdfRes.text)
+            ? pdfRes.text.join("\n")
+            : String(pdfRes.text || "");
+          extracted = parseBankStatementText(rawPdfText);
+        } catch (pdfErr) {
+          console.error("[Statement PDF] unpdf extraction error:", pdfErr);
+        }
+      }
+
+      if (extracted.length === 0) {
         return NextResponse.json(
           {
             error:
-              "PDF statement extraction requires a configured Gemini API key or Vercel AI Gateway. You can export your statement as CSV and upload it anytime.",
+              "Could not find tabular transactions in this PDF (it may be a scanned image-only PDF). Export as CSV or use Upload Receipt for image scans.",
           },
           { status: 422 }
         );
       }
-
-      const catNames = categories.map((c) => `${c.name} (${c.type})`).join(", ");
-      const { output } = await generateText({
-        model,
-        output: Output.object({ schema: statementSchema }),
-        messages: [
-          {
-            role: "user",
-            content: [
-              {
-                type: "text",
-                text: `Extract all transactions from this bank statement PDF. For each line item, return title, positive amount, type ("expense" or "income"), date (YYYY-MM-DD), paymentMethod, and suggestedCategory chosen from: ${catNames}.`,
-              },
-              {
-                type: "file",
-                data: buffer,
-                mediaType: "application/pdf",
-              },
-            ],
-          },
-        ],
-      });
-      extracted = output?.transactions ?? [];
     }
 
     const candidates = extracted.map((item, idx) => {

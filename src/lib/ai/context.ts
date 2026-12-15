@@ -31,6 +31,13 @@ export interface SanitizedFinancialContext {
     targetDate: string | null;
     suggestedMonthlySaving: number | null;
   }>;
+  recurringSubscriptions: Array<{
+    title: string;
+    amount: number;
+    frequency: string;
+    isSubscription: boolean;
+  }>;
+  monthlySubscriptionCost: number;
   recentTransactions: Array<{
     date: string;
     title: string;
@@ -59,7 +66,7 @@ export async function buildSanitizedFinancialContext(
   const curEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
   const prevStart = new Date(prevDate.getFullYear(), prevDate.getMonth(), 1);
 
-  const [txs, budgets, goals, categories] = await Promise.all([
+  const [txs, budgets, goals, categories, recurringRules] = await Promise.all([
     prisma.transaction.findMany({
       where: {
         userId,
@@ -79,6 +86,10 @@ export async function buildSanitizedFinancialContext(
     prisma.category.findMany({
       where: { userId },
       select: { id: true, name: true, type: true },
+    }),
+    prisma.recurringRule.findMany({
+      where: { userId, active: true, type: "expense" },
+      select: { title: true, amount: true, frequency: true, isSubscription: true },
     }),
   ]);
 
@@ -161,6 +172,20 @@ export async function buildSanitizedFinancialContext(
     };
   });
 
+  const recurringSubscriptions = recurringRules.map((r) => ({
+    title: r.title,
+    amount: toNumber(r.amount),
+    frequency: r.frequency,
+    isSubscription: r.isSubscription,
+  }));
+
+  const monthlySubscriptionCost = recurringSubscriptions.reduce((sum, r) => {
+    if (r.frequency === "daily") return sum + r.amount * 30;
+    if (r.frequency === "weekly") return sum + r.amount * 4.33;
+    if (r.frequency === "yearly") return sum + r.amount / 12;
+    return sum + r.amount;
+  }, 0);
+
   const savingsRatePercent =
     currentMonthIncome > 0
       ? Math.max(
@@ -184,6 +209,8 @@ export async function buildSanitizedFinancialContext(
     topCategories,
     budgets: budgetList,
     goals: goalList,
+    recurringSubscriptions,
+    monthlySubscriptionCost: Math.round(monthlySubscriptionCost),
     recentTransactions: txs.slice(0, 25).map((t) => ({
       date: t.date.toISOString().slice(0, 10),
       title: t.title.slice(0, 80),
@@ -196,7 +223,8 @@ export async function buildSanitizedFinancialContext(
 }
 
 /**
- * Generates deterministic fallback reply when live LLM credentials/credits aren't available.
+ * Generates deterministic, data-grounded financial assistant replies when live LLM
+ * credentials/credits aren't available.
  */
 export function buildFallbackAssistantReply(
   prompt: string,
@@ -216,7 +244,6 @@ export function buildFallbackAssistantReply(
   const lower = prompt.toLowerCase();
   const fmt = (n: number) => formatCurrency(n, ctx.currency);
 
-  // Check natural language transaction intent e.g. "I spent 250 on lunch today"
   const spentMatch = lower.match(
     /(?:spent|paid|bought|expense|cost)\s*(?:rs\.?|inr|₹|\$|€|£)?\s*(\d+(?:\.\d{1,2})?)\s*(?:on|for|at)?\s*(.+)?/i
   );
@@ -248,7 +275,7 @@ export function buildFallbackAssistantReply(
         const n = c.name.toLowerCase();
         if (lower.includes("lunch") || lower.includes("dinner") || lower.includes("coffee") || lower.includes("food"))
           return n.includes("food");
-        if (lower.includes("uber") || lower.includes("cab") || lower.includes("bus") || lower.includes("metro"))
+        if (lower.includes("uber") || lower.includes("ola") || lower.includes("cab") || lower.includes("bus") || lower.includes("metro"))
           return n.includes("transport");
         if (lower.includes("grocer") || lower.includes("milk") || lower.includes("veg"))
           return n.includes("grocer");
@@ -275,13 +302,27 @@ export function buildFallbackAssistantReply(
     };
   }
 
+  if (lower.includes("subscription") || lower.includes("recurring") || lower.includes("audit")) {
+    if (ctx.recurringSubscriptions.length === 0) {
+      return {
+        text: `You have no active recurring bills or subscriptions tracked yet. Add your monthly subscriptions (Netflix, broadband, rent) on the **Recurring** page to monitor fixed commitments.\n\n*Informational only — not professional financial advice.*`,
+      };
+    }
+    const list = ctx.recurringSubscriptions
+      .map((r) => `- **${r.title}**: ${fmt(r.amount)} (${r.frequency})`)
+      .join("\n");
+    return {
+      text: `Here is your active recurring & subscription audit (~**${fmt(ctx.monthlySubscriptionCost)}/month** or **${fmt(ctx.monthlySubscriptionCost * 12)}/year**):\n${list}\n\nReviewing unused plans could immediately boost your monthly savings.\n\n*Informational only — not professional financial advice.*`,
+    };
+  }
+
   if (ctx.recentTransactions.length === 0) {
     return {
       text: `You don't have any transactions recorded yet for ${ctx.currentMonth}. Add your first transaction, scan a receipt, or connect a sandbox bank account to unlock personalized spending insights!\n\n*Informational only — not professional financial advice.*`,
     };
   }
 
-  if (lower.includes("goal") || lower.includes("save") || lower.includes("reach")) {
+  if (lower.includes("goal") || lower.includes("reach")) {
     if (ctx.goals.length === 0) {
       return {
         text: `You currently have no active savings goals. Based on your ${fmt(ctx.currentMonthIncome)} income and ${fmt(ctx.currentMonthExpense)} spending this month, you have ${fmt(Math.max(0, ctx.currentMonthIncome - ctx.currentMonthExpense))} in monthly surplus you could allocate to a goal.\n\n*Informational only — not professional financial advice.*`,
@@ -295,6 +336,44 @@ export function buildFallbackAssistantReply(
     });
     return {
       text: `Here is your savings goal breakdown:\n${lines.join("\n")}\n\nYour current savings rate is **${ctx.savingsRatePercent}%** this month.\n\n*Informational only — not professional financial advice.*`,
+    };
+  }
+
+  if (lower.includes("overspend") || lower.includes("spike") || lower.includes("unusual") || lower.includes("save")) {
+    const overBudgets = ctx.budgets.filter((b) => b.percentage >= 80);
+    const spikes = ctx.topCategories.filter(
+      (c) => c.changePercent !== null && c.changePercent > 15
+    );
+    const tips: string[] = [];
+    if (overBudgets.length > 0) {
+      tips.push(
+        `**Budget Warnings**: ${overBudgets
+          .map((b) => `${b.category} (${b.percentage}% of ${fmt(b.limit)})`)
+          .join(", ")}`
+      );
+    }
+    if (spikes.length > 0) {
+      tips.push(
+        `**Category Spikes vs ${ctx.previousMonth}**: ${spikes
+          .map((s) => `${s.name} (+${s.changePercent}%)`)
+          .join(", ")}`
+      );
+    }
+    const topDiscretionary = ctx.topCategories[0];
+    if (topDiscretionary) {
+      const potentialSave = Math.round(topDiscretionary.currentAmount * 0.15);
+      tips.push(
+        `**15% Trim Opportunity**: Cutting **${topDiscretionary.name}** by 15% saves **${fmt(potentialSave)}/month** (${fmt(potentialSave * 12)}/year).`
+      );
+    }
+    if (ctx.monthlySubscriptionCost > 0) {
+      tips.push(
+        `**Fixed Recurring Load**: ${fmt(ctx.monthlySubscriptionCost)}/month across ${ctx.recurringSubscriptions.length} active schedules.`
+      );
+    }
+
+    return {
+      text: `Here is your personalized savings & overspending breakdown for **${ctx.currentMonth}**:\n- ${tips.join("\n- ")}\n\n*Informational only — not professional financial advice.*`,
     };
   }
 

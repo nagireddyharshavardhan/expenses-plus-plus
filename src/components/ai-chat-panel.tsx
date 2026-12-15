@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
+import { motion } from "framer-motion";
 import {
   Bot,
   Check,
@@ -45,8 +46,8 @@ function renderFormattedInline(text: string): React.ReactNode[] {
 
 const QUICK_PROMPTS = [
   "Why did I spend more this month?",
-  "Compare my spending by category",
-  "Suggest practical ways to save based on my spending",
+  "Where am I overspending?",
+  "Audit my recurring subscriptions",
   "How much should I save monthly to reach my goal?",
   "I spent 250 on lunch today",
 ];
@@ -213,8 +214,11 @@ export function AiChatPanel({
         )}
 
         {messages.map((m) => (
-          <div
+          <motion.div
             key={m.id}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.2 }}
             className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
           >
             <div
@@ -289,7 +293,7 @@ export function AiChatPanel({
                 return null;
               })}
             </div>
-          </div>
+          </motion.div>
         ))}
 
         {busy && (

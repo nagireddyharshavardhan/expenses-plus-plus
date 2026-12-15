@@ -1,13 +1,15 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
+import { motion } from "framer-motion";
 import {
   ArrowLeftRight,
   Bot,
   Camera,
+  Command,
   Landmark,
   LayoutDashboard,
   LogOut,
@@ -56,6 +58,20 @@ export function AppShell({
   const { resolvedTheme, setTheme } = useTheme();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCmdOpen((v) => !v);
+      } else if (e.key === "Escape") {
+        setCmdOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const navList =
     user.role === "admin"
@@ -144,6 +160,19 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setCmdOpen(true)}
+              className="hidden sm:inline-flex text-muted-foreground"
+            >
+              <Command className="h-3.5 w-3.5" />
+              <span className="text-xs">Quick Jump</span>
+              <kbd className="ml-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-mono">
+                ⌘K
+              </kbd>
+            </Button>
             {onQuickScan && (
               <Button type="button" variant="outline" size="sm" onClick={onQuickScan}>
                 <Camera className="h-4 w-4" />
@@ -170,7 +199,14 @@ export function AppShell({
         </header>
 
         <main className="flex-1 mx-auto w-full max-w-6xl p-4 pb-24 sm:p-6 lg:pb-20">
-          {children}
+          <motion.div
+            key={pathname}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22 }}
+          >
+            {children}
+          </motion.div>
         </main>
       </div>
 
@@ -275,6 +311,66 @@ export function AppShell({
           <Settings className="h-4 w-4" /> Settings
         </Link>
       </nav>
+
+      {/* Command Palette (Ctrl/Cmd + K) */}
+      {cmdOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center pt-20 p-4 bg-black/50 backdrop-blur-xs"
+          onClick={() => setCmdOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-border bg-card shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="border-b border-border px-4 py-3 flex items-center justify-between">
+              <span className="text-xs font-semibold text-muted-foreground">
+                Quick Navigation & Actions
+              </span>
+              <kbd className="text-[10px] text-muted-foreground font-mono">ESC</kbd>
+            </div>
+            <div className="p-2 max-h-80 overflow-y-auto space-y-1">
+              {navList.map((item) => (
+                <button
+                  key={item.href}
+                  type="button"
+                  onClick={() => {
+                    setCmdOpen(false);
+                    router.push(item.href);
+                  }}
+                  className="w-full flex items-center gap-3 rounded-xl px-3 py-2 text-sm hover:bg-muted text-left cursor-pointer"
+                >
+                  <item.icon className="h-4 w-4 text-primary" />
+                  {item.label}
+                </button>
+              ))}
+              {onQuickAdd && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCmdOpen(false);
+                    onQuickAdd();
+                  }}
+                  className="w-full flex items-center gap-3 rounded-xl px-3 py-2 text-sm hover:bg-muted text-left cursor-pointer"
+                >
+                  <Plus className="h-4 w-4 text-emerald-500" /> Add Expense / Income
+                </button>
+              )}
+              {onQuickScan && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCmdOpen(false);
+                    onQuickScan();
+                  }}
+                  className="w-full flex items-center gap-3 rounded-xl px-3 py-2 text-sm hover:bg-muted text-left cursor-pointer"
+                >
+                  <Camera className="h-4 w-4 text-indigo-500" /> Scan Receipt / Statement
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Floating AI Assistant Button + Drawer */}
       {pathname !== "/assistant" && (

@@ -1,3 +1,5 @@
+import { inferCategoryFromReceiptText } from "@/lib/receipt-ocr";
+
 export interface ParsedCsvRow {
   title: string;
   merchant?: string;
@@ -14,6 +16,53 @@ export interface DuplicateCandidate {
   title: string;
   amount: number;
   date: Date | string;
+}
+
+const MONTHS: Record<string, string> = {
+  jan: "01",
+  feb: "02",
+  mar: "03",
+  apr: "04",
+  may: "05",
+  jun: "06",
+  jul: "07",
+  aug: "08",
+  sep: "09",
+  sept: "09",
+  oct: "10",
+  nov: "11",
+  dec: "12",
+};
+
+export function normalizeStatementDate(raw: string): string {
+  const s = raw.trim();
+  const named = s.match(
+    /^(\d{1,2})[-/\s](jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*[-/\s](\d{2,4})$/i
+  );
+  if (named) {
+    const dd = named[1].padStart(2, "0");
+    const mm = MONTHS[named[2].toLowerCase()];
+    const yyyy = named[3].length === 2 ? `20${named[3]}` : named[3];
+    if (mm) return `${yyyy}-${mm}-${dd}`;
+  }
+
+  const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{2,4})$/);
+  if (dmy) {
+    const p1 = Number(dmy[1]);
+    const p2 = Number(dmy[2]);
+    const yyyy = dmy[3].length === 2 ? `20${dmy[3]}` : dmy[3];
+    const dd = p2 > 12 && p1 <= 12 ? p2 : p1;
+    const mm = p2 > 12 && p1 <= 12 ? p1 : p2;
+    if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+      return `${yyyy}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+    }
+  }
+
+  const parsed = new Date(s);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toISOString().slice(0, 10);
+  }
+  return new Date().toISOString().slice(0, 10);
 }
 
 function splitCsvLine(line: string): string[] {
@@ -55,33 +104,55 @@ export function parseTransactionsCsv(csvText: string): ParsedCsvRow[] {
 
   if (lines.length < 2) return [];
 
-  const headers = splitCsvLine(lines[0]).map((h) =>
+  // Scan top 15 lines for the actual header row (handles bank CSVs with account metadata preamble)
+  let headerLineIdx = 0;
+  for (let i = 0; i < Math.min(15, lines.length); i++) {
+    const cols = splitCsvLine(lines[i]).map((h) => h.toLowerCase());
+    const hasDate = cols.some((c) => c.includes("date"));
+    const hasAmount = cols.some((c) =>
+      /(amount|debit|credit|withdrawal|deposit|value)/i.test(c)
+    );
+    if (hasDate && hasAmount) {
+      headerLineIdx = i;
+      break;
+    }
+  }
+
+  const headers = splitCsvLine(lines[headerLineIdx]).map((h) =>
     h.toLowerCase().replace(/[^a-z0-9]/g, "")
   );
 
   const findIdx = (names: string[]) =>
     headers.findIndex((h) => names.some((n) => h.includes(n)));
 
-  const titleIdx = findIdx(["title", "description", "narration", "merchant", "memo"]);
-  const amountIdx = findIdx(["amount", "debit", "value", "total"]);
-  const debitIdx = findIdx(["debit", "withdrawal"]);
-  const creditIdx = findIdx(["credit", "deposit"]);
-  const typeIdx = findIdx(["type"]);
-  const dateIdx = findIdx(["date", "txndate", "posted"]);
+  const titleIdx = findIdx([
+    "title",
+    "description",
+    "narration",
+    "particular",
+    "merchant",
+    "memo",
+    "remark",
+  ]);
+  const amountIdx = findIdx(["amount", "value", "total"]);
+  const debitIdx = findIdx(["debit", "withdrawal", "dr"]);
+  const creditIdx = findIdx(["credit", "deposit", "cr"]);
+  const typeIdx = findIdx(["type", "drcr", "indicator"]);
+  const dateIdx = findIdx(["txndate", "transactiondate", "date", "posted", "valuedate"]);
   const categoryIdx = findIdx(["category"]);
   const methodIdx = findIdx(["payment", "method", "mode"]);
-  const notesIdx = findIdx(["note", "remark"]);
+  const notesIdx = findIdx(["note", "reference"]);
 
   const rows: ParsedCsvRow[] = [];
 
-  for (let i = 1; i < lines.length; i++) {
+  for (let i = headerLineIdx + 1; i < lines.length; i++) {
     const cols = splitCsvLine(lines[i]);
     if (cols.length < 2) continue;
 
     let rawAmount = amountIdx >= 0 ? cols[amountIdx] : "";
     let inferredType: "expense" | "income" = "expense";
 
-    if (!rawAmount && (debitIdx >= 0 || creditIdx >= 0)) {
+    if ((!rawAmount || rawAmount === "0" || rawAmount === "0.00") && (debitIdx >= 0 || creditIdx >= 0)) {
       const debitVal = debitIdx >= 0 ? Number(cols[debitIdx]?.replace(/[^0-9.-]/g, "")) : 0;
       const creditVal = creditIdx >= 0 ? Number(cols[creditIdx]?.replace(/[^0-9.-]/g, "")) : 0;
       if (creditVal > 0) {
@@ -101,29 +172,51 @@ export function parseTransactionsCsv(csvText: string): ParsedCsvRow[] {
     }
     if (typeIdx >= 0 && cols[typeIdx]) {
       const t = cols[typeIdx].toLowerCase();
-      if (t.includes("inc") || t.includes("cr") || t.includes("dep")) {
+      if (t.includes("inc") || t === "cr" || t.includes("cred") || t.includes("dep")) {
         inferredType = "income";
-      } else if (t.includes("exp") || t.includes("dr") || t.includes("deb")) {
+      } else if (t.includes("exp") || t === "dr" || t.includes("deb")) {
         inferredType = "expense";
       }
     }
 
     const title =
-      (titleIdx >= 0 ? cols[titleIdx] : "") ||
-      `Imported Transaction #${i}`;
+      (titleIdx >= 0 ? cols[titleIdx] : "") || `Imported Transaction #${i}`;
+    if (/^(opening|closing)\s*balance$/i.test(title)) continue;
+
     const rawDate = dateIdx >= 0 ? cols[dateIdx] : "";
-    const parsedDate = rawDate ? new Date(rawDate) : new Date();
-    const isoDate = Number.isNaN(parsedDate.getTime())
-      ? new Date().toISOString().slice(0, 10)
-      : parsedDate.toISOString().slice(0, 10);
+    const isoDate = rawDate
+      ? normalizeStatementDate(rawDate)
+      : new Date().toISOString().slice(0, 10);
+
+    const inferredMethod =
+      methodIdx >= 0 && cols[methodIdx]
+        ? cols[methodIdx]
+        : /upi/i.test(title)
+          ? "UPI"
+          : /pos|card|ecom/i.test(title)
+            ? "Card"
+            : "Bank Transfer";
+
+    const explicitCategory = categoryIdx >= 0 ? cols[categoryIdx] : undefined;
+    const autoCategory =
+      explicitCategory ||
+      (inferredType === "income"
+        ? /salary|payroll/i.test(title)
+          ? "Salary"
+          : /refund|cashback/i.test(title)
+            ? "Refunds & Cashback"
+            : /dividend|interest/i.test(title)
+              ? "Investments"
+              : "Other Income"
+        : inferCategoryFromReceiptText(title));
 
     rows.push({
       title: title.slice(0, 160),
       amount: Math.abs(numeric),
       type: inferredType,
-      category: categoryIdx >= 0 ? cols[categoryIdx] : undefined,
+      category: autoCategory,
       date: isoDate,
-      paymentMethod: methodIdx >= 0 && cols[methodIdx] ? cols[methodIdx] : "Bank Transfer",
+      paymentMethod: inferredMethod,
       notes: notesIdx >= 0 ? cols[notesIdx] : undefined,
     });
   }

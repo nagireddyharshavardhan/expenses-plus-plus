@@ -22,6 +22,7 @@ import {
 } from "@/lib/ai/context";
 import { MockBankAdapter } from "@/lib/bank/providers/mock";
 import { parseReceiptText } from "@/lib/receipt-ocr";
+import { parseBankStatementText } from "@/lib/pdf-statement";
 
 describe("Crypto helpers", () => {
   it("encrypts and decrypts bank access tokens round-trip", () => {
@@ -156,6 +157,10 @@ describe("AI fallback & Bank Mock Adapter", () => {
     recentTransactions: [
       { date: "2026-11-28", title: "Lunch", category: "Food & Dining", type: "expense", amount: 250 },
     ],
+    recurringSubscriptions: [
+      { title: "Netflix Ultra HD", amount: 649, frequency: "monthly", isSubscription: true },
+    ],
+    monthlySubscriptionCost: 649,
     availableCategories: [
       { id: "cat_food", name: "Food & Dining", type: "expense" },
       { id: "cat_other", name: "Other Expense", type: "expense" },
@@ -257,5 +262,82 @@ Total amount in words
     const med = parseReceiptText("Apollo Pharmacy\nDate: 05/12/2026\nTotal Amount: 1450.50");
     expect(med.suggestedCategory).toBe("Healthcare");
     expect(med.totalAmount).toBe(1450.5);
+  });
+
+  it("repairs OCR digit noise (O->0) and detects DMart groceries & HPCL fuel", () => {
+    const dmart = parseReceiptText("DMART AVENUE SUPERMARTS\nBill Date: 14-12-2026\nNet Payable: Rs. 2,450.OO");
+    expect(dmart.suggestedCategory).toBe("Groceries");
+    expect(dmart.totalAmount).toBe(2450);
+
+    const fuel = parseReceiptText("HPCL PETROL PUMP\nDate: 15-12-2026\nTotal Amount: 1200.00");
+    expect(fuel.suggestedCategory).toBe("Transport");
+    expect(fuel.totalAmount).toBe(1200);
+  });
+});
+
+describe("PDF & Indian Bank CSV statement parsers", () => {
+  it("parses Indian bank CSV with metadata preamble and Withdrawal/Deposit columns", () => {
+    const csv = [
+      "Account Name,Aarav Sharma",
+      "Account Number,XXXX4821",
+      "Date,Narration,Withdrawal Amt.,Deposit Amt.",
+      "05/12/2026,UPI/SWIGGY/ORDER123,540.00,",
+      "06/12/2026,NEFT SALARY TECHCORP,,95000.00",
+    ].join("\n");
+
+    const rows = parseTransactionsCsv(csv);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].type).toBe("expense");
+    expect(rows[0].amount).toBe(540);
+    expect(rows[0].category).toBe("Food & Dining");
+    expect(rows[1].type).toBe("income");
+    expect(rows[1].amount).toBe(95000);
+    expect(rows[1].category).toBe("Salary");
+  });
+
+  it("parses PDF bank statement text lines with running balances", () => {
+    const pdfText = `
+      Statement of Account
+      04/12/2026 UPI-UBER INDIA RIDES 340.00 DR 184250.00
+      05/12/2026 IMPS SALARY CREDIT 95000.00 CR 279250.00
+    `;
+    const rows = parseBankStatementText(pdfText);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].amount).toBe(340);
+    expect(rows[0].type).toBe("expense");
+    expect(rows[0].suggestedCategory).toBe("Transport");
+    expect(rows[1].amount).toBe(95000);
+    expect(rows[1].type).toBe("income");
+  });
+
+  it("answers subscription audit and overspending queries in AI fallback", () => {
+    const ctx = {
+      currency: "INR",
+      currentMonth: "2026-12",
+      previousMonth: "2026-11",
+      currentMonthIncome: 95000,
+      currentMonthExpense: 42000,
+      previousMonthIncome: 95000,
+      previousMonthExpense: 30000,
+      savingsRatePercent: 56,
+      topCategories: [
+        { name: "Shopping", currentAmount: 18000, previousAmount: 5000, changePercent: 260 },
+      ],
+      budgets: [{ category: "Shopping", spent: 18000, limit: 10000, percentage: 180 }],
+      goals: [],
+      recurringSubscriptions: [
+        { title: "Netflix Ultra HD", amount: 649, frequency: "monthly", isSubscription: true },
+      ],
+      monthlySubscriptionCost: 649,
+      recentTransactions: [
+        { date: "2026-12-05", title: "Laptop Bag", category: "Shopping", type: "expense", amount: 18000 },
+      ],
+      availableCategories: [],
+    };
+    const subReply = buildFallbackAssistantReply("Audit my recurring subscriptions", ctx);
+    expect(subReply.text).toContain("Netflix Ultra HD");
+    const overReply = buildFallbackAssistantReply("Where am I overspending?", ctx);
+    expect(overReply.text).toContain("Shopping");
+    expect(overReply.text).toContain("180%");
   });
 });

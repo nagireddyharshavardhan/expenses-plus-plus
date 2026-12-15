@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { motion } from "framer-motion";
+import { animate, motion } from "framer-motion";
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -117,6 +117,27 @@ interface DashboardPayload {
   categories: CategoryOption[];
 }
 
+function AnimatedCurrency({
+  value,
+  currency,
+}: {
+  value: number;
+  currency: string;
+}) {
+  const [display, setDisplay] = useState(value);
+
+  useEffect(() => {
+    const controls = animate(0, value, {
+      duration: 0.65,
+      ease: "easeOut",
+      onUpdate: (latest) => setDisplay(Math.round(latest)),
+    });
+    return () => controls.stop();
+  }, [value]);
+
+  return <>{formatCurrency(display, currency)}</>;
+}
+
 export function DashboardClient({ user }: { user: AuthenticatedUser }) {
   const [data, setData] = useState<DashboardPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -140,23 +161,6 @@ export function DashboardClient({ user }: { user: AuthenticatedUser }) {
       toast.error("Failed to load dashboard metrics");
     } finally {
       setLoading(false);
-    }
-  }, []);
-
-  const loadInsights = useCallback(async () => {
-    try {
-      const res = await fetch("/api/ai/insights");
-      if (res.ok) {
-        const json = await res.json();
-        if (json.insight) {
-          setInsight({
-            summary: json.insight.summary,
-            tips: Array.isArray(json.insight.tips) ? json.insight.tips : [],
-          });
-        }
-      }
-    } catch {
-      // non-fatal
     }
   }, []);
 
@@ -214,28 +218,32 @@ export function DashboardClient({ user }: { user: AuthenticatedUser }) {
     ? [
         {
           label: "Total Balance",
-          value: fmt(data.cards.totalBalance),
+          rawValue: data.cards.totalBalance,
+          isPercent: false,
           sub: "All-time net cashflow",
           icon: Wallet,
           tone: "text-primary bg-primary/10",
         },
         {
           label: "Monthly Income",
-          value: fmt(data.cards.monthlyIncome),
+          rawValue: data.cards.monthlyIncome,
+          isPercent: false,
           sub: data.month,
           icon: ArrowUpRight,
           tone: "text-emerald-500 bg-emerald-500/10",
         },
         {
           label: "Monthly Expenses",
-          value: fmt(data.cards.monthlyExpense),
+          rawValue: data.cards.monthlyExpense,
+          isPercent: false,
           sub: data.month,
           icon: ArrowDownRight,
           tone: "text-rose-500 bg-rose-500/10",
         },
         {
           label: "Savings Rate",
-          value: `${data.cards.savingsRate}%`,
+          rawValue: data.cards.savingsRate,
+          isPercent: true,
           sub: `Net ${fmt(data.cards.monthlyNet)}`,
           icon: TrendingUp,
           tone: "text-indigo-500 bg-indigo-500/10",
@@ -292,18 +300,26 @@ export function DashboardClient({ user }: { user: AuthenticatedUser }) {
             {kpiCards.map((card, i) => (
               <motion.div
                 key={card.label}
-                initial={{ opacity: 0, y: 10 }}
+                initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: i * 0.05 }}
+                whileHover={{ y: -3 }}
+                transition={{ delay: i * 0.06, duration: 0.25 }}
               >
-                <Card>
+                <Card className="transition-shadow hover:shadow-md">
                   <CardContent className="p-5 flex items-start justify-between">
                     <div className="space-y-1">
                       <p className="text-xs font-medium text-muted-foreground">
                         {card.label}
                       </p>
                       <p className="text-2xl font-bold font-mono tabular-nums">
-                        {card.value}
+                        {card.isPercent ? (
+                          `${card.rawValue}%`
+                        ) : (
+                          <AnimatedCurrency
+                            value={card.rawValue}
+                            currency={user.currency}
+                          />
+                        )}
                       </p>
                       <p className="text-xs text-muted-foreground">{card.sub}</p>
                     </div>
